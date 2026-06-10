@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b7791f"/>
+      <stop offset="1" stop-color="#f8dfb1"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#000" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="900" height="560" fill="url(#bg)"/>
+  <circle cx="110" cy="100" r="120" fill="#fff" opacity="0.18"/>
+  <circle cx="810" cy="460" r="180" fill="#fff" opacity="0.16"/>
+  <g filter="url(#shadow)">
+    <rect x="95" y="85" width="710" height="390" rx="44" fill="#fff" opacity="0.88"/>
+    <text x="450" y="260" text-anchor="middle" dominant-baseline="middle" font-size="122" font-family="Arial, sans-serif">🧆</text>
+    <text x="450" y="358" text-anchor="middle" font-size="48" font-family="Inter, Arial, sans-serif" font-weight="800" fill="#1f1f1f">Tahu Tempe</text>
+    <text x="450" y="407" text-anchor="middle" font-size="24" font-family="Inter, Arial, sans-serif" font-weight="600" fill="#ff7a00">StreetFood Gelap Nyawang</text>
+  </g>
+</svg>
