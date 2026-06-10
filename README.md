@@ -121,3 +121,40 @@ Kalau perubahan dari NocoDB belum langsung terlihat, cukup pindah tab atau balik
 ## Update V9.3
 
 Hasil rekomendasi/search menu sekarang diurutkan **ascending berdasarkan harga**. Jika harga sama, sistem memprioritaskan menu best seller, lalu mengurutkan berdasarkan nama menu.
+
+
+## Update V9.4
+
+Perbaikan admin CRUD NocoDB:
+
+- Kolom relasi seperti `id_umkm`, `id_rasa`, dan `id_jenis` tidak lagi tampil sebagai JSON panjang di tabel admin.
+- Saat edit record, relasi NocoDB v3 otomatis disederhanakan menjadi ID relasi agar payload PATCH lebih aman.
+- Admin PATCH/DELETE untuk NocoDB v3 tidak lagi memakai format `/records/:id`, karena endpoint tersebut menyebabkan error 404 pada API v3.
+- Pesan error CRUD dibuat lebih jelas dengan menampilkan format request mana yang gagal.
+- `Id` internal NocoDB dan `id_menu`/`id_umkm` bisnis dibedakan: `id_menu` adalah ID tabel menu, sedangkan Record ID internal hanya dipakai sistem untuk update/delete.
+
+
+## Update V9.5
+
+Perbaikan final Admin CRUD:
+
+- Admin tidak lagi mengirim URL `/records/:id` untuk endpoint NocoDB API v3.
+- Edit record memakai format body API v3 pada endpoint `/records`.
+- Field relasi dan lookup yang muncul sebagai JSON dari NocoDB disederhanakan menjadi ID sebelum PATCH.
+- Form edit hanya menampilkan field yang benar-benar editable sesuai tabel, sehingga kolom display seperti `MENUs`, `Detail Operasionals`, dan relasi lookup tidak ikut terkirim.
+- Tabel admin menampilkan `Record ID` internal secara terpisah dari `id_menu`/`id_umkm` agar tidak membingungkan.
+
+
+## Update V9.5.1
+
+Perbaikan build error pada `src/app/services/adminNocodb.ts`, tepatnya string `errors.join("\n")` yang sebelumnya terbaca sebagai string multiline tidak valid oleh esbuild.
+
+
+## Update V9.5.2
+
+Perbaikan build error karena fungsi `relationIdFromValue` sempat terduplikasi di `adminNocodb.ts`.
+
+
+## Update V9.5.3
+
+Perbaikan build error karena export `adminUpdateRecord` sempat hilang dari `adminNocodb.ts`. Fungsi `adminCreateRecord`, `adminUpdateRecord`, dan `adminDeleteRecord` sudah disusun ulang agar semua export tersedia dan build Vite dapat berjalan.

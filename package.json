@@ -1,7 +1,7 @@
 {
-  "name": "streetfood-gelap-nyawang-v9-3-nocodb-final",
+  "name": "streetfood-gelap-nyawang-v9-5-3-buildfixed-nocodb",
   "private": true,
-  "version": "9.3.0",
+  "version": "9.5.3",
   "type": "module",
   "scripts": {
     "build": "vite build",

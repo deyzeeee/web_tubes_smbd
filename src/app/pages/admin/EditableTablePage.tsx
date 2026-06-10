@@ -1,23 +1,65 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Copy, Database, Edit3, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
-import { adminCreateRecord, adminDeleteRecord, adminFetchRecords, adminTables, adminUpdateRecord, getAdminEnvVarName, getAdminTableUrl, type AdminTableName } from "../../services/adminNocodb";
+import { adminCreateRecord, adminDeleteRecord, adminEditableFieldKeys, adminFetchRecords, adminTables, adminUpdateRecord, getAdminEnvVarName, getAdminTableUrl, type AdminTableName } from "../../services/adminNocodb";
 import type { RawRecord } from "../../types/streetfood";
-import { asNumber, asString, getRecordId } from "../../utils/record";
+import { asNumber, asString, getRecordId, pickValue } from "../../utils/record";
 
 const RECORDS_PER_PAGE = 10;
-const systemKeys = new Set(["ncRecordId", "Record ID", "CreatedAt", "UpdatedAt", "created_at", "updated_at", "createdAt", "updatedAt"]);
+const systemKeys = new Set(["ncRecordId", "Record ID", "CreatedAt", "UpdatedAt", "created_at", "updated_at", "createdAt", "updatedAt", "fields", "Fields", "FIELDS", "id_fields", "idFields", "ID_FIELDS"]);
 
-function stripSystemFields(record: RawRecord) {
+
+function relationIdFromValue(value: unknown) {
+  if (value === undefined || value === null || value === "") return value;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.map(relationIdFromValue).filter((item) => item !== undefined && item !== null && item !== "");
+
+  if (typeof value === "object") {
+    const record = value as RawRecord;
+    const idFields = record.id_fields ?? record.idFields ?? record.ID_FIELDS;
+    if (idFields && typeof idFields === "object" && !Array.isArray(idFields)) {
+      const id = pickValue(idFields as RawRecord, ["Id", "ID", "id"]);
+      if (id !== undefined && id !== null && id !== "") return id;
+    }
+
+    const id = pickValue(record, ["Id", "ID", "id", "id_umkm", "id_menu", "id_rasa", "id_jenis", "id_daerah", "id_mitra", "id_pembayaran", "id_hari", "id_jam"]);
+    if (id !== undefined && id !== null && id !== "") return id;
+
+    const label = pickValue(record, ["nama_umkm", "nama_menu", "nama_rasa", "nama_jenis", "nama_daerah", "nama_mitra", "nama_pembayaran", "Nama", "nama", "Title", "title"]);
+    if (label !== undefined && label !== null && label !== "") return label;
+  }
+
+  return value;
+}
+
+function cleanValueForEdit(key: string, value: unknown) {
+  if (key.startsWith("id_")) return relationIdFromValue(value);
+  return value;
+}
+
+function displayKey(key: string) {
+  if (key === "ncRecordId") return "Record ID";
+  return key;
+}
+
+function stripSystemFields(record: RawRecord, table: AdminTableName) {
   const clean: RawRecord = {};
-  Object.entries(record).forEach(([key, value]) => {
-    if (!systemKeys.has(key) && key !== "Id" && key !== "ID" && key !== "id") clean[key] = value;
-  });
+  const allowed = adminEditableFieldKeys[table] || [];
+
+  for (const key of allowed) {
+    const value = cleanValueForEdit(key, record[key]);
+    if (value !== undefined) clean[key] = value;
+  }
+
   return clean;
 }
 
 function safePreview(value: unknown) {
   if (value === undefined || value === null || value === "") return "-";
-  if (typeof value === "object") return asString(value, JSON.stringify(value).slice(0, 80));
+  if (typeof value === "object") {
+    const clean = relationIdFromValue(value);
+    if (typeof clean !== "object") return String(clean);
+    return asString(clean, JSON.stringify(clean).slice(0, 80));
+  }
   return String(value);
 }
 
@@ -101,25 +143,10 @@ export function EditableTablePage({ table, title, subtitle }: { table: AdminTabl
   }, [table]);
 
   const visibleKeys = useMemo(() => {
-    const keys = new Set<string>();
-    records.slice(0, 30).forEach((record) => {
-      Object.keys(record)
-        .filter((key) => !systemKeys.has(key))
-        .slice(0, 14)
-        .forEach((key) => keys.add(key));
-    });
-    const preferred = [
-      "ncRecordId", "Id", "ID", "id",
-      "id_umkm", "nama_umkm", "alamat", "status_halal", "id_daerah", "foto UMKM",
-      "id_menu", "nama_menu", "harga", "best_seller", "id_rasa", "id_jenis",
-      "nama_rasa", "nama_jenis", "nama_daerah",
-      "id_pembayaran", "nama_pembayaran", "id_mitra", "nama_mitra",
-      "id_hari", "nama_hari", "id_jam", "jam_buka", "jam_tutup",
-      "id_detail", "id_umkm_mitra", "link_umkm_mitra", "id_umkm_pembayaran",
-      "id_bahan", "nama_bahan", "id_menu_bahan",
-    ];
-    return [...preferred.filter((key) => keys.has(key)), ...Array.from(keys).filter((key) => !preferred.includes(key))].slice(0, 8);
-  }, [records]);
+    const allowed = adminEditableFieldKeys[table] || [];
+    const keys = ["ncRecordId", ...allowed.filter((key) => records.some((record) => record[key] !== undefined && record[key] !== null && record[key] !== ""))];
+    return keys.slice(0, 8);
+  }, [records, table]);
 
   const totalPages = Math.max(1, Math.ceil(records.length / RECORDS_PER_PAGE));
   const paginatedRecords = records.slice((currentPage - 1) * RECORDS_PER_PAGE, currentPage * RECORDS_PER_PAGE);
@@ -154,7 +181,7 @@ export function EditableTablePage({ table, title, subtitle }: { table: AdminTabl
 
   function editRecord(record: RawRecord) {
     setSelected(record);
-    setJsonText(JSON.stringify(stripSystemFields(record), null, 2));
+    setJsonText(JSON.stringify(stripSystemFields(record, table), null, 2));
     setSuccess("");
     setError("");
   }
@@ -268,7 +295,7 @@ export function EditableTablePage({ table, title, subtitle }: { table: AdminTabl
                 <table className="w-full min-w-[760px] text-left text-sm">
                   <thead className="bg-orange-50 text-xs uppercase tracking-wider text-slate-500">
                     <tr>
-                      {visibleKeys.map((key) => <th key={key} className="px-4 py-3 font-black">{key}</th>)}
+                      {visibleKeys.map((key) => <th key={key} className="px-4 py-3 font-black">{displayKey(key)}</th>)}
                       <th className="px-4 py-3 text-right font-black">Aksi</th>
                     </tr>
                   </thead>

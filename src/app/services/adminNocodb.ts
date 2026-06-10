@@ -173,23 +173,70 @@ async function request(url: string, init: RequestInit) {
 }
 
 async function requestWithFallback(variants: { url: string; init: RequestInit; label: string }[]) {
-  let firstError: unknown = null;
-  let lastError: unknown = null;
+  const errors: string[] = [];
 
   for (const variant of variants) {
     try {
       return await request(variant.url, variant.init);
     } catch (error) {
-      if (!firstError) firstError = error;
-      lastError = error;
-      // 401/403 biasanya token/permission, tidak perlu coba format lain terlalu banyak.
       const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${variant.label}: ${message}`);
+
+      // 401/403 biasanya token/permission, jadi format lain tidak akan membantu.
       if (message.startsWith("401") || message.startsWith("403")) break;
     }
   }
 
-  const error = lastError || firstError;
-  throw error instanceof Error ? error : new Error("Request NocoDB gagal.");
+  throw new Error(errors.join("\n"));
+}
+
+
+export const adminEditableFieldKeys: Partial<Record<AdminTableName, string[]>> = {
+  UMKM: ["id_umkm", "nama_umkm", "alamat", "status_halal", "id_daerah", "foto UMKM"],
+  MENU: ["id_menu", "nama_menu", "harga", "best_seller", "id_umkm", "id_rasa", "id_jenis"],
+  MITRA: ["id_mitra", "nama_mitra"],
+  UMKM_MITRA: ["id_umkm_mitra", "link_umkm_mitra", "id_umkm", "id_mitra"],
+  KATEGORI_RASA: ["id_rasa", "nama_rasa"],
+  JENIS_MAKANAN: ["id_jenis", "nama_jenis"],
+  METODE_PEMBAYARAN: ["id_pembayaran", "nama_pembayaran"],
+  UMKM_PEMBAYARAN: ["id_umkm_pembayaran", "id_umkm", "id_pembayaran"],
+  DAERAH: ["id_daerah", "nama_daerah"],
+  HARI: ["id_hari", "nama_hari"],
+  JAM_OPERASIONAL: ["id_jam", "jam_buka", "jam_tutup"],
+  DETAIL_OPERASIONAL: ["id_detail", "id_umkm", "id_hari", "id_jam"],
+  BAHAN_BAKU: ["id_bahan", "nama_bahan"],
+  MENU_BAHAN: ["id_menu_bahan", "id_menu", "id_bahan"],
+};
+
+function relationIdFromValue(value: unknown) {
+  if (value === undefined || value === null || value === "") return value;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.map(relationIdFromValue).filter((item) => item !== undefined && item !== null && item !== "");
+
+  if (typeof value === "object") {
+    const record = value as RawRecord;
+    const idFields = record.id_fields ?? record.idFields ?? record.ID_FIELDS;
+    if (idFields && typeof idFields === "object" && !Array.isArray(idFields)) {
+      const id = pickValue(idFields as RawRecord, ["Id", "ID", "id"]);
+      if (id !== undefined && id !== null && id !== "") return id;
+    }
+
+    const direct = pickValue(record, ["Id", "ID", "id", "id_umkm", "id_menu", "id_rasa", "id_jenis", "id_daerah", "id_mitra", "id_pembayaran", "id_hari", "id_jam"]);
+    if (direct !== undefined && direct !== null && direct !== "") return direct;
+  }
+
+  return value;
+}
+
+function cleanEditableValue(key: string, value: unknown) {
+  if (key.startsWith("id_")) return relationIdFromValue(value);
+
+  // NocoDB lookup/link display columns sering berupa object/array.
+  // Kolom non-ID yang editable di project ini berbentuk string/number/boolean/null saja.
+  if (Array.isArray(value)) return undefined;
+  if (value && typeof value === "object") return undefined;
+
+  return value;
 }
 
 function unwrapFields(input: RawRecord): RawRecord {
@@ -207,16 +254,27 @@ function unwrapFields(input: RawRecord): RawRecord {
   return input;
 }
 
-function cleanFields(input: RawRecord) {
+
+function cleanFields(table: AdminTableName, input: RawRecord) {
   const raw = unwrapFields(input);
   const clean: RawRecord = {};
-  const blocked = new Set(["ncRecordId", "Record ID", "record_id", "_id", "Id", "ID", "id", "CreatedAt", "UpdatedAt", "createdAt", "updatedAt", "created_at", "updated_at"]);
+  const allowed = adminEditableFieldKeys[table];
+  const blocked = new Set(["ncRecordId", "Record ID", "record_id", "_id", "Id", "ID", "id", "CreatedAt", "UpdatedAt", "createdAt", "updatedAt", "created_at", "updated_at", "fields", "Fields", "FIELDS", "id_fields", "idFields", "ID_FIELDS"]);
 
-  for (const [key, value] of Object.entries(raw)) {
+  const entries = allowed?.length
+    ? allowed.map((key) => [key, raw[key]] as [string, unknown])
+    : Object.entries(raw);
+
+  for (const [key, value] of entries) {
     if (blocked.has(key)) continue;
     if (value === undefined) continue;
-    clean[key] = value;
+
+    const cleanValue = cleanEditableValue(key, value);
+    if (cleanValue === undefined) continue;
+
+    clean[key] = cleanValue;
   }
+
   return clean;
 }
 
@@ -254,14 +312,14 @@ export async function adminFetchRecords(table: AdminTableName): Promise<RawRecor
 }
 
 export async function adminCreateRecord(table: AdminTableName, data: RawRecord) {
-  const fields = cleanFields(data);
+  const fields = cleanFields(table, data);
   const endpoint = baseRecordsUrl(table);
   const h = headers();
+
   const variants = isV3Table(table)
     ? [
         { label: "NocoDB v3 array fields", url: endpoint, init: { method: "POST", headers: h, body: JSON.stringify([{ fields }]) } },
         { label: "NocoDB v3 records wrapper", url: endpoint, init: { method: "POST", headers: h, body: JSON.stringify({ records: [{ fields }] }) } },
-        { label: "legacy raw fields", url: endpoint, init: { method: "POST", headers: h, body: JSON.stringify(fields) } },
       ]
     : [
         { label: "legacy raw fields", url: endpoint, init: { method: "POST", headers: h, body: JSON.stringify(fields) } },
@@ -277,7 +335,7 @@ export async function adminUpdateRecord(table: AdminTableName, record: RawRecord
   const id = getRecordId(record);
   if (!id) throw new Error("Record ID tidak ditemukan. Pastikan record berasal dari endpoint NocoDB, bukan data kosong/manual.");
 
-  const fields = cleanFields(data);
+  const fields = cleanFields(table, data);
   const endpoint = baseRecordsUrl(table);
   const h = headers();
   const ncId = normalizedRecordId(id);
@@ -288,7 +346,6 @@ export async function adminUpdateRecord(table: AdminTableName, record: RawRecord
         { label: "NocoDB v3 array id+fields", url: endpoint, init: { method: "PATCH", headers: h, body: JSON.stringify([{ id: ncId, fields }]) } },
         { label: "NocoDB v3 records wrapper", url: endpoint, init: { method: "PATCH", headers: h, body: JSON.stringify({ records: [{ id: ncId, fields }] }) } },
         { label: "NocoDB v3 object id+fields", url: endpoint, init: { method: "PATCH", headers: h, body: JSON.stringify({ id: ncId, fields }) } },
-        { label: "legacy path patch", url: recordUrl, init: { method: "PATCH", headers: h, body: JSON.stringify(fields) } },
       ]
     : [
         { label: "legacy path patch", url: recordUrl, init: { method: "PATCH", headers: h, body: JSON.stringify(fields) } },
@@ -313,7 +370,7 @@ export async function adminDeleteRecord(table: AdminTableName, record: RawRecord
     ? [
         { label: "NocoDB v3 array id", url: endpoint, init: { method: "DELETE", headers: h, body: JSON.stringify([{ id: ncId }]) } },
         { label: "NocoDB v3 records wrapper", url: endpoint, init: { method: "DELETE", headers: h, body: JSON.stringify({ records: [{ id: ncId }] }) } },
-        { label: "legacy path delete", url: recordUrl, init: { method: "DELETE", headers: h } },
+        { label: "NocoDB v3 object id", url: endpoint, init: { method: "DELETE", headers: h, body: JSON.stringify({ id: ncId }) } },
       ]
     : [
         { label: "legacy path delete", url: recordUrl, init: { method: "DELETE", headers: h } },
